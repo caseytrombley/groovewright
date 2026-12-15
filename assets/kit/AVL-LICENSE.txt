@@ -1,0 +1,18 @@
+AVL Drumkits
+Created by Glen MacArthur, 2015–2023
+https://www.bandshed.net/avldrumkits/
+
+The Black Pearl and Red Zeppelin kits in this app are the unmodified
+2023 SoundFont releases (Black_Pearl_4_LV2.sf2 and Red_Zeppelin_4_LV2.sf2).
+
+License: CC BY-SA 3.0, with this exception from the author:
+
+The by-sa condition is imperative if you modify the samples themselves
+or create new sample libraries with this licensed product. Produced
+music and other non-sample-library works can be licensed freely.
+
+Attribution means keeping the author information and this notice with
+the release. A modified version of the sample library has to be
+released under a different name.
+
+https://creativecommons.org/licenses/by-sa/3.0/

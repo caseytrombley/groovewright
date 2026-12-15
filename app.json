@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Groovewright",
+    "slug": "groovewright",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "groovewright",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.groovewright.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.groovewright.app",
+      "permissions": ["RECORD_AUDIO"]
+    },
+    "web": {
+      "bundler": "metro",
+      "name": "Groovewright",
+      "themeColor": "#12110e",
+      "backgroundColor": "#12110e"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Groovewright uses the microphone when you hum or sing, so the drums can follow the shape of the phrase."
+        }
+      ],
+      [
+        "expo-file-system",
+        {
+          "supportsOpeningDocumentsInPlace": true,
+          "enableFileSharing": true
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

@@ -1,0 +1,21 @@
+GeneralUser GS v2.0.3
+License v2.0
+by S. Christian Collins
+https://www.schristiancollins.com/generaluser
+
+The audition drum kit in this app is the Room kit from GeneralUser GS,
+kept as a SoundFont derivative. You may use GeneralUser GS without
+restriction for your own music creation, private or commercial. The
+SoundFont bank is provided free of charge and may be used in software
+projects. The contained samples may be used in music production,
+including recordings made for profit.
+
+GeneralUser GS inherits the usage rights of the samples contained
+within. Some samples were taken from other banks that were freely and
+legally available. None were taken from commercially published
+SoundFont packages or sample CDs, to the author's knowledge. If a
+restricted sample is found, contact S. Christian Collins so it can be
+replaced.
+
+Do not link directly to the author's download files. Link to
+https://www.schristiancollins.com/generaluser or ship your own copy.
