@@ -9,7 +9,7 @@ import { useSession } from '../context/Session';
 import { BANKS, FOLDERS, type Bank } from '../lib/banks';
 import { ALL_SECTIONS, resolveBrief } from '../lib/brief';
 import { deliver } from '../lib/deliver';
-import { editGroove, moveHit } from '../lib/edit';
+import { editGroove, editHits, moveHit } from '../lib/edit';
 import { collectionArchive, grooveFile, libraryArchive } from '../lib/export';
 import { generateLibrary, retimeLibrary } from '../lib/generate';
 import { heardGroove, KITS, playNote, playPattern, stopPattern, updatePatternHits, type KitId, type KitShape, type PatternPlayer } from '../lib/machine';
@@ -42,6 +42,14 @@ function stepsFor(groove: Groove, styleId: string): number {
 
 function mainGroove(library: Library): Groove | null {
   return library.grooves.find((groove) => groove.section === 'verse') ?? library.grooves[0] ?? library.form ?? null;
+}
+
+function cloneGroove(groove: Groove): Groove {
+  return { ...groove, hits: groove.hits.map((hit) => ({ ...hit })) };
+}
+
+function hitsKey(groove: Groove): string {
+  return groove.hits.map((hit) => `${hit.tick}:${hit.note}:${hit.velocity}`).join('|');
 }
 
 function libraryFor(bank: Bank): Library {
@@ -95,6 +103,12 @@ export function Studio() {
   const meterRef = useRef(4);
   const sectionDrag = useRef({ y: 0, height: 280 });
   const moving = useRef<Groove | null>(null);
+  const baselines = useRef(new Map<string, { stamp: string; groove: Groove }>());
+  const histories = useRef(new Map<string, { undo: Groove[]; redo: Groove[] }>());
+  const gesture = useRef(false);
+  const undoRef = useRef<() => void>(() => undefined);
+  const redoRef = useRef<() => void>(() => undefined);
+  const [historyRev, setHistoryRev] = useState(0);
   const [folderHeight, setFolderHeight] = useState(280);
   const [category, setCategory] = useState<CategoryId>(() => {
     const bankId = starter.current?.id.startsWith('bank-') ? starter.current.id.slice(5) : '';
@@ -171,7 +185,22 @@ export function Studio() {
         actions.current.nudge(key === 'ArrowUp' ? 1 : -1);
         return;
       }
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const command = event.metaKey || event.ctrlKey;
+      if (command && !event.altKey) {
+        const lowered = key.toLowerCase();
+        if (lowered === 'z' && !event.shiftKey) {
+          event.preventDefault();
+          undoRef.current();
+          return;
+        }
+        if (lowered === 'y' || (lowered === 'z' && event.shiftKey)) {
+          event.preventDefault();
+          redoRef.current();
+          return;
+        }
+      }
+      if (command || event.altKey || event.metaKey) return;
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         event.preventDefault();
         const list = actions.current.parts;
@@ -391,6 +420,7 @@ export function Studio() {
     }
     try {
       await deliver(filename, collectionArchive(groups), 'application/zip');
+      setMessage(`Exported ${filename}.`);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : 'Could not export the grooves.');
     }
@@ -424,6 +454,7 @@ export function Studio() {
     setExportOpen(false);
     try {
       await deliver(`${library.title}.zip`, libraryArchive(library), 'application/zip');
+      setMessage(`Exported ${library.title}.zip.`);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : 'Could not export the library.');
     }
@@ -446,25 +477,105 @@ export function Studio() {
 
   const editSelected = (step: number, note: number, velocity: number | null) => {
     if (!selected || !library) return;
+    gesture.current = false;
     moving.current = null;
     const next = editGroove(selected, stepsFor(selected, library.brief.styleId), step, note, velocity);
+    if (hitsKey(next) === hitsKey(selected)) return;
+    pushHistory();
+    writeGroove(next);
+  };
+
+  const editMany = (edits: { step: number; note: number; velocity: number | null }[]) => {
+    if (!selected || !library || edits.length === 0) return;
+    moving.current = null;
+    const next = editHits(selected, stepsFor(selected, library.brief.styleId), edits);
+    if (!gesture.current && hitsKey(next) === hitsKey(selected)) return;
+    if (!gesture.current) pushHistory();
+    gesture.current = true;
     writeGroove(next);
   };
 
   const editMove = (fromStep: number, fromNote: number, toStep: number, toNote: number) => {
     if (!selected || !library) return;
-    if (!moving.current) moving.current = { ...selected, hits: selected.hits.map((hit) => ({ ...hit })) };
-    writeGroove(moveHit(moving.current, stepsFor(selected, library.brief.styleId), fromStep, fromNote, toStep, toNote));
+    if (!moving.current) moving.current = cloneGroove(selected);
+    const next = moveHit(moving.current, stepsFor(selected, library.brief.styleId), fromStep, fromNote, toStep, toNote);
+    if (!gesture.current && hitsKey(next) === hitsKey(moving.current)) return;
+    if (!gesture.current) pushHistory();
+    gesture.current = true;
+    writeGroove(next);
   };
 
-  const saveBeat = async () => {
-    if (!selected || !library) return;
-    const existing = library.id.startsWith('file-') ? libraries.find((item) => item.id === library.id) : undefined;
-    const id = existing?.id ?? `file-${Date.now()}`;
+  const endGesture = () => {
+    gesture.current = false;
+  };
+
+  const fileKey = library && selected ? `${library.id}:${selected.id}` : '';
+  const stampOf = (groove: Groove, tempo: number) =>
+    JSON.stringify({
+      name: groove.name,
+      bars: groove.bars,
+      beats: groove.beatsPerBar,
+      bpm: tempo,
+      hits: groove.hits.map((hit) => [hit.tick, hit.note, hit.velocity]),
+    });
+  const pushHistory = () => {
+    if (!fileKey || !selected || gesture.current) return;
+    const entry = histories.current.get(fileKey) ?? { undo: [], redo: [] };
+    entry.undo.push(cloneGroove(selected));
+    if (entry.undo.length > 100) entry.undo.shift();
+    entry.redo = [];
+    histories.current.set(fileKey, entry);
+    setHistoryRev((rev) => rev + 1);
+  };
+  const undo = () => {
+    if (!fileKey || !selected) return;
+    const entry = histories.current.get(fileKey);
+    const previous = entry?.undo.pop();
+    if (!entry || !previous) return;
+    gesture.current = false;
+    moving.current = null;
+    entry.redo.push(cloneGroove(selected));
+    writeGroove(previous);
+    setHistoryRev((rev) => rev + 1);
+  };
+  const redo = () => {
+    if (!fileKey || !selected) return;
+    const entry = histories.current.get(fileKey);
+    const next = entry?.redo.pop();
+    if (!entry || !next) return;
+    gesture.current = false;
+    moving.current = null;
+    entry.undo.push(cloneGroove(selected));
+    writeGroove(next);
+    setHistoryRev((rev) => rev + 1);
+  };
+  undoRef.current = undo;
+  redoRef.current = redo;
+  const history = histories.current.get(fileKey);
+  const canUndo = historyRev >= 0 && (history?.undo.length ?? 0) > 0;
+  const canRedo = (history?.redo.length ?? 0) > 0;
+  if (fileKey && selected && !baselines.current.has(fileKey)) {
+    baselines.current.set(fileKey, { stamp: stampOf(selected, bpm), groove: cloneGroove(selected) });
+  }
+  const edited = Boolean(fileKey && selected && baselines.current.get(fileKey)?.stamp !== stampOf(selected, bpm));
+  const stored = Boolean(library?.id.startsWith('file-'));
+
+  const remember = (next: Library, tempo: number) => {
+    const groove = next.grooves[0];
+    if (groove) baselines.current.set(`${next.id}:${groove.id}`, { stamp: stampOf(groove, tempo), groove: cloneGroove(groove) });
+  };
+
+  const saveEdits = async () => {
+    if (!selected || !library || !stored) return;
+    if (!edited) {
+      setMessage('No edits to save.');
+      return;
+    }
+    const existing = libraries.find((item) => item.id === library.id);
     const title = selected.name || 'Beat';
     const next: Library = {
-      id,
-      createdAt: existing?.createdAt ?? Date.now(),
+      id: library.id,
+      createdAt: existing?.createdAt ?? library.createdAt,
       title,
       summary: `${bpm} bpm · ${selected.bars} bars`,
       brief: { ...library.brief, bpm, prompt: title },
@@ -473,11 +584,44 @@ export function Studio() {
       source: 'Editor',
       folder: 'saved',
     };
+    remember(next, bpm);
+    await saveLibrary(next);
+    setLibrary(next);
+    setMessage(`Saved edits to “${title}”.`);
+  };
+
+  const saveCopy = async (name: string) => {
+    if (!selected || !library) return;
+    const title = name.trim();
+    if (!title) return;
+    if (library.id.startsWith('bank-')) {
+      const base = baselines.current.get(fileKey);
+      const bankId = library.id.slice(5);
+      if (base) {
+        cache.current.set(bankId, {
+          ...library,
+          grooves: library.grooves.map((item) => (item.id === selected.id ? cloneGroove(base.groove) : item)),
+          form: library.form?.id === selected.id ? cloneGroove(base.groove) : library.form,
+        });
+      }
+    }
+    const next: Library = {
+      id: `file-${Date.now()}`,
+      createdAt: Date.now(),
+      title,
+      summary: `${bpm} bpm · ${selected.bars} bars`,
+      brief: { ...library.brief, bpm, prompt: title },
+      grooves: [{ ...selected, name: title, bpm }],
+      form: null,
+      source: 'Editor',
+      folder: 'saved',
+    };
+    remember(next, bpm);
     await saveLibrary(next);
     setLibrary(next);
     setSelectedId(next.grooves[0]?.id ?? null);
     setCategory('saved');
-    setMessage(`Saved “${title}”.`);
+    setMessage(`Saved a copy as “${title}”.`);
   };
 
   const saveMidi = (groove: Groove) => {
@@ -485,9 +629,11 @@ export function Studio() {
     setExportOpen(false);
     try {
       const steps = library ? stepsFor(groove, library.brief.styleId) : groove.beatsPerBar * 4;
-      void deliver(`${groove.name}.mid`, grooveFile(heardGroove({ ...groove, bpm }, steps)), 'audio/midi').catch((caught: unknown) => {
-        setMessage(caught instanceof Error ? caught.message : 'Could not export the MIDI file.');
-      });
+      void deliver(`${groove.name}.mid`, grooveFile(heardGroove({ ...groove, bpm }, steps)), 'audio/midi')
+        .then(() => setMessage(`Exported ${groove.name}.mid.`))
+        .catch((caught: unknown) => {
+          setMessage(caught instanceof Error ? caught.message : 'Could not export the MIDI file.');
+        });
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : 'Could not export the MIDI file.');
     }
@@ -526,7 +672,7 @@ export function Studio() {
           </Text>
         </View>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-          {category === 'saved' && savedLibraries.length === 0 ? <Text style={styles.note}>Save a beat from the grid. It lands here.</Text> : null}
+          {category === 'saved' && savedLibraries.length === 0 ? <Text style={styles.note}>Use File, then Save As, to keep a copy here.</Text> : null}
           {category === 'saved'
             ? savedLibraries.map((item) => {
                 const on = item.id === library?.id;
@@ -620,11 +766,21 @@ export function Studio() {
         onMeter={changeMeter}
         onKit={pickKit}
         onEdit={editSelected}
+        onEditMany={editMany}
         onMove={editMove}
         onMoveEnd={() => {
           moving.current = null;
+          endGesture();
         }}
-        onSave={() => void saveBeat()}
+        onEditEnd={endGesture}
+        onUndo={undo}
+        onRedo={redo}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onSave={() => void saveEdits()}
+        onSaveAs={(name) => void saveCopy(name)}
+        edited={edited}
+        stored={stored}
         onMidiNote={(note, velocity) => {
           if (playhead < 0 || !selected) return;
           editSelected(playhead, note, velocity);

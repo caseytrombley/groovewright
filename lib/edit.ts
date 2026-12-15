@@ -10,6 +10,10 @@ export function editGroove(groove: Groove, stepsPerBar: number, step: number, no
   return { ...groove, hits: [...rest, { tick, note, velocity: next }].sort((a, b) => a.tick - b.tick || a.note - b.note) };
 }
 
+export function editHits(groove: Groove, stepsPerBar: number, edits: { step: number; note: number; velocity: number | null }[]): Groove {
+  return edits.reduce((current, edit) => editGroove(current, stepsPerBar, edit.step, edit.note, edit.velocity), groove);
+}
+
 export function moveHit(groove: Groove, stepsPerBar: number, fromStep: number, fromNote: number, toStep: number, toNote: number): Groove {
   if (fromStep === toStep && fromNote === toNote) return groove;
   const { ticksPerStep } = patternSteps(groove, stepsPerBar);

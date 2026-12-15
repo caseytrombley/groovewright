@@ -45,13 +45,21 @@ export function DrumMachine({
   onExportZip,
   onExportFolder,
   onExportAll,
-  exportName,
   flush,
   quantize,
   onEdit,
+  onEditMany,
   onMove,
   onMoveEnd,
+  onEditEnd,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
   onSave,
+  onSaveAs,
+  edited,
+  stored,
   onMidiNote,
 }: {
   groove: Groove | null;
@@ -74,14 +82,22 @@ export function DrumMachine({
   quantize?: number;
   onQuantize?: (amount: number) => void;
   onEdit?: (step: number, note: number, velocity: number | null) => void;
+  onEditMany?: (edits: { step: number; note: number; velocity: number | null }[]) => void;
   onMove?: (fromStep: number, fromNote: number, toStep: number, toNote: number) => void;
   onMoveEnd?: () => void;
+  onEditEnd?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onSave?: () => void;
+  onSaveAs?: (name: string) => void;
+  edited?: boolean;
+  stored?: boolean;
   onMidiNote?: (note: number, velocity: number) => void;
 }) {
   const { kitId, setKit, shape, setShape } = useSession();
   const [kitOpen, setKitOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   const [kitBox, setKitBox] = useState({ x: 0, y: 0 });
   const [width, setWidth] = useState(640);
   const [midiReady, setMidiReady] = useState(false);
@@ -161,7 +177,7 @@ export function DrumMachine({
 
   return (
     <View
-      style={[styles.playerWell, flush && styles.flush, (kitOpen || exportOpen) && styles.front]}
+      style={[styles.playerWell, flush && styles.flush, kitOpen && styles.front]}
       onLayout={(event) => {
         const next = event.nativeEvent.layout.width;
         setWidth((current) => (current === next ? current : next));
@@ -214,7 +230,6 @@ export function DrumMachine({
                   accessibilityLabel="Choose kit"
                   style={styles.kitButton}
                   onPress={() => {
-                    setExportOpen(false);
                     setKitOpen((open) => {
                       if (!open) {
                         kitButtonRef.current?.measureInWindow((x, y, _w, height) => setKitBox({ x, y: y + height + 4 }));
@@ -255,16 +270,6 @@ export function DrumMachine({
         </View>
       </View>
       <View style={styles.gridStage}>
-        <Pressable
-          accessibilityLabel="Export options"
-          style={styles.gridGear}
-          onPress={() => {
-            setKitOpen(false);
-            setExportOpen((open) => !open);
-          }}
-        >
-          <GearMark />
-        </Pressable>
         {groove ? (
           <StepGrid
             groove={groove}
@@ -273,6 +278,7 @@ export function DrumMachine({
             availableWidth={Math.max(280, width - 28)}
             maxHeight={300}
             onEdit={onEdit}
+            onEditMany={onEditMany}
             muted={muted}
             solo={solo}
             swing={swingAmount}
@@ -280,30 +286,23 @@ export function DrumMachine({
             onSolo={toggleSolo}
             onMove={onMove}
             onMoveEnd={onMoveEnd}
+            onEditEnd={onEditEnd}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            canUndo={canUndo}
+            canRedo={canRedo}
             onSave={onSave}
+            onSaveAs={onSaveAs}
+            edited={edited}
+            stored={stored}
+            onExportMidi={onExportMidi}
+            onExportZip={onExportZip}
+            onExportFolder={onExportFolder}
+            onExportAll={onExportAll}
           />
         ) : (
           <Text style={styles.note}>Pick a groove.</Text>
         )}
-        {exportOpen ? (
-          <View style={styles.exportMenu}>
-            <Text style={styles.exportTitle} numberOfLines={1}>
-              {exportName ?? groove?.name ?? 'Open a beat'}
-            </Text>
-            <Pressable style={styles.exportItem} disabled={!onExportMidi} onPress={onExportMidi}>
-              <Text style={[styles.exportItemText, !onExportMidi && styles.exportItemOff]}>This groove</Text>
-            </Pressable>
-            <Pressable style={styles.exportItem} disabled={!onExportZip} onPress={onExportZip}>
-              <Text style={[styles.exportItemText, !onExportZip && styles.exportItemOff]}>This song</Text>
-            </Pressable>
-            <Pressable style={styles.exportItem} disabled={!onExportFolder} onPress={onExportFolder}>
-              <Text style={[styles.exportItemText, !onExportFolder && styles.exportItemOff]}>This folder</Text>
-            </Pressable>
-            <Pressable style={styles.exportItem} disabled={!onExportAll} onPress={onExportAll}>
-              <Text style={[styles.exportItemText, !onExportAll && styles.exportItemOff]}>All grooves</Text>
-            </Pressable>
-          </View>
-        ) : null}
       </View>
       <View style={styles.pads}>
         {PADS.map((pad) => (
@@ -314,15 +313,7 @@ export function DrumMachine({
           </Pressable>
         ))}
       </View>
-      {kitOpen || exportOpen ? (
-        <Pressable
-          style={styles.kitBackdrop}
-          onPress={() => {
-            setKitOpen(false);
-            setExportOpen(false);
-          }}
-        />
-      ) : null}
+      {kitOpen ? <Pressable style={styles.kitBackdrop} onPress={() => setKitOpen(false)} /> : null}
       {kitOpen ? (
         <View style={[styles.kitList, { top: kitBox.y, left: kitBox.x }, Platform.OS === 'web' ? ({ position: 'fixed' } as unknown as View['props']['style']) : null]}>
           {KITS.map((kit) => {
@@ -384,17 +375,6 @@ function Knob({ label, value, min, max, onChange, onRelease }: { label: string; 
       </View>
       <Text style={styles.knobValue}>{Math.round(value)}</Text>
       <Text style={styles.knobLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function GearMark() {
-  return (
-    <View style={styles.gearIcon}>
-      {Array.from({ length: 8 }, (_, index) => (
-        <View key={index} style={[styles.gearTooth, { transform: [{ rotate: `${index * 45}deg` }] }]} />
-      ))}
-      <View style={styles.gearHole} />
     </View>
   );
 }
